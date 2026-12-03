@@ -516,7 +516,8 @@ if(KYNEMA_SGF_ENABLE_EB)
   add_test_r(eb_drag_slab_decay)
   add_test_r(eb_drag_torus)
   add_test_r(eb_drag_box_amr)
-  # Closed-form check: 100 steps on one rank, then compare_slab_decay.py
+  add_test_r(eb_drag_wall_function)
+  # Closed-form checks: 100 steps on one rank, then the case's compare script
   if(KYNEMA_SGF_TEST_WITH_PYTHON AND KYNEMA_SGF_ENABLE_FCOMPARE AND KYNEMA_SGF_USE_INTERNAL_AMREX)
     set(TEST_NAME eb_drag_slab_decay)
     set(CF_DIR ${CMAKE_CURRENT_BINARY_DIR}/test_files/${TEST_NAME}_closed_form)
@@ -524,6 +525,17 @@ if(KYNEMA_SGF_ENABLE_EB)
     file(GLOB TEST_FILES "${CMAKE_CURRENT_SOURCE_DIR}/test_files/${TEST_NAME}/*")
     file(COPY ${TEST_FILES} DESTINATION "${CF_DIR}/")
     add_test(${TEST_NAME}_closed_form bash -c "set -o pipefail && ${CMAKE_BINARY_DIR}/${kynema_sgf_exe_name} ${CF_DIR}/${TEST_NAME}.inp amrex.the_arena_init_size=0 2>&1 | tee ${TEST_NAME}_closed_form.log && ${Python3_EXECUTABLE} ${CF_DIR}/compare_slab_decay.py --fextract ${CMAKE_BINARY_DIR}/submods/amrex/Tools/Plotfile/amrex_fextract --plotfile ${CF_DIR}/plt00100")
+    set_tests_properties(${TEST_NAME}_closed_form PROPERTIES
+                         TIMEOUT 1800
+                         PROCESSORS 1
+                         WORKING_DIRECTORY "${CF_DIR}/"
+                         LABELS "regression;verification")
+    set(TEST_NAME eb_drag_wall_function)
+    set(CF_DIR ${CMAKE_CURRENT_BINARY_DIR}/test_files/${TEST_NAME}_closed_form)
+    file(MAKE_DIRECTORY ${CF_DIR})
+    file(GLOB TEST_FILES "${CMAKE_CURRENT_SOURCE_DIR}/test_files/${TEST_NAME}/*")
+    file(COPY ${TEST_FILES} DESTINATION "${CF_DIR}/")
+    add_test(${TEST_NAME}_closed_form bash -c "set -o pipefail && ${CMAKE_BINARY_DIR}/${kynema_sgf_exe_name} ${CF_DIR}/${TEST_NAME}.inp amrex.the_arena_init_size=0 2>&1 | tee ${TEST_NAME}_closed_form.log && ${Python3_EXECUTABLE} ${CF_DIR}/compare_wall_function.py --fextract ${CMAKE_BINARY_DIR}/submods/amrex/Tools/Plotfile/amrex_fextract --plotfile ${CF_DIR}/plt00100")
     set_tests_properties(${TEST_NAME}_closed_form PROPERTIES
                          TIMEOUT 1800
                          PROCESSORS 1
