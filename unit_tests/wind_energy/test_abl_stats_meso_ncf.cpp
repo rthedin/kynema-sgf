@@ -174,12 +174,14 @@ void ABLStatsMesoTest::check_meso_forcing_output(const int stats_max_level)
     initialize_mesh();
     ASSERT_EQ(mesh().num_levels(), 2);
 
-    // Same order as incflo: physics, then the PDEs and their source terms
+    // Same order as incflo: physics and turbulence model, then the PDEs and
+    // their source terms (PDESystem::initialize uses the turbulence model)
     auto& pde_mgr = sim().pde_manager();
     auto& icns = pde_mgr.register_icns();
     auto& teqn = pde_mgr.register_transport_pde("Temperature");
     sim().create_transport_model();
     sim().init_physics();
+    sim().create_turbulence_model();
     for (auto& pp : sim().physics()) {
         pp->pre_init_actions();
         for (int lev = 0; lev < mesh().num_levels(); ++lev) {
