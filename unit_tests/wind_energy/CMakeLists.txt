@@ -26,6 +26,7 @@ endif()
 if (KYNEMA_SGF_ENABLE_NETCDF)
   target_sources(${kynema_sgf_unit_test_exe_name} PRIVATE
     test_abl_init_ncf.cpp
+    test_abl_stats_meso_ncf.cpp
     )
 endif()
 
