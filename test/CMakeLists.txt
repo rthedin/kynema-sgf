@@ -516,6 +516,7 @@ if(KYNEMA_SGF_ENABLE_EB)
   add_test_r(eb_drag_slab_decay)
   add_test_r(eb_drag_torus)
   add_test_r(eb_drag_box_amr)
+  add_test_r(eb_drag_box_amr_surface)
   add_test_r(eb_drag_wall_function)
   # Closed-form checks: 100 steps on one rank, then the case's compare script
   if(KYNEMA_SGF_TEST_WITH_PYTHON AND KYNEMA_SGF_ENABLE_FCOMPARE AND KYNEMA_SGF_USE_INTERNAL_AMREX)
