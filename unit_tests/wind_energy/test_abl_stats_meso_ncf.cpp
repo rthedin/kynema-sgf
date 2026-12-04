@@ -1,4 +1,8 @@
+#include <algorithm>
+#include <cmath>
+#include <numbers>
 #include <sstream>
+#include <string>
 
 #include "abl_test_utils.H"
 #include "ks_test_utils/iter_tools.H"
@@ -103,12 +107,41 @@ void init_linear_profiles(
     amrex::Gpu::streamSynchronize();
 }
 
+//! Lower cut of the temperature forcing (ABLMesoForcingTemp.forcing_lower_*):
+//! weight 0 below height - thickness / 2, 1 above height + thickness / 2,
+//! linear or cosine in between, a step at height without a thickness
+struct LowerCut
+{
+    bool active{false};
+    amrex::Real height{0.0_rt};
+    amrex::Real thickness{0.0_rt};
+    std::string shape{"linear"};
+
+    amrex::Real weight(const amrex::Real z) const
+    {
+        if (!active) {
+            return 1.0_rt;
+        }
+        if (thickness <= 0.0_rt) {
+            return (z >= height) ? 1.0_rt : 0.0_rt;
+        }
+        const amrex::Real s = std::clamp(
+            (z - height + (0.5_rt * thickness)) / thickness, 0.0_rt, 1.0_rt);
+        if (shape == "cosine") {
+            return 0.5_rt *
+                   (1.0_rt - std::cos(std::numbers::pi_v<amrex::Real> * s));
+        }
+        return s;
+    }
+};
+
 } // namespace
 
 class ABLStatsMesoTest : public ABLMeshTest
 {
 protected:
-    void check_meso_forcing_output(const int stats_max_level);
+    void check_meso_forcing_output(
+        const int stats_max_level, const LowerCut& cut = LowerCut{});
 };
 
 /** Meso forcing profiles in the ABLStats NetCDF output
@@ -117,9 +150,12 @@ protected:
  *  the 128 plane averages of level 1, while the statistics use the 64 heights
  *  of level 0 with ABL.stats_max_level = 0, or the same 128 heights with
  *  ABL.stats_max_level = 1. The written profiles must match the exact forcing
- *  at the heights written in the file.
+ *  at the heights written in the file. With a lower cut the temperature
+ *  forcing is 0 below the transition layer, unchanged above it, and scaled by
+ *  the weight inside it; the momentum forcing is not affected.
  */
-void ABLStatsMesoTest::check_meso_forcing_output(const int stats_max_level)
+void ABLStatsMesoTest::check_meso_forcing_output(
+    const int stats_max_level, const LowerCut& cut)
 {
     constexpr amrex::Real tol = 1.0e-10_rt;
     const std::string meso_file{"abl_stats_meso_forcing.nc"};
@@ -141,6 +177,11 @@ void ABLStatsMesoTest::check_meso_forcing_output(const int stats_max_level)
         amrex::ParmParse pp("ABLMesoForcingTemp");
         pp.add("forcing_scheme", std::string("direct"));
         pp.add("control_gain", gain);
+        if (cut.active) {
+            pp.add("forcing_lower_height", cut.height);
+            pp.add("forcing_lower_thickness", cut.thickness);
+            pp.add("forcing_lower_shape", cut.shape);
+        }
     }
     {
         amrex::ParmParse pp("ICNS");
@@ -228,6 +269,11 @@ void ABLStatsMesoTest::check_meso_forcing_output(const int stats_max_level)
     grp.var("abl_meso_forcing_mom_x").get(fu.data(), {0, 0}, {1, nlevels});
     grp.var("abl_meso_forcing_mom_y").get(fv.data(), {0, 0}, {1, nlevels});
     grp.var("abl_meso_forcing_theta").get(ft.data(), {0, 0}, {1, nlevels});
+    const amrex::Real cut_bottom = cut.height - (0.5_rt * cut.thickness);
+    const amrex::Real cut_top = cut.height + (0.5_rt * cut.thickness);
+    int n_below = 0;
+    int n_inside = 0;
+    int n_above = 0;
     for (size_t i = 0; i < nlevels; ++i) {
         const amrex::Real z = hh[i];
         EXPECT_NEAR(z, (static_cast<amrex::Real>(i) + 0.5_rt) * dz, tol);
@@ -235,11 +281,28 @@ void ABLStatsMesoTest::check_meso_forcing_output(const int stats_max_level)
             (meso_u_0 + (meso_u_z * z) - (u_0 + (u_z * z))) * gain / dt;
         const amrex::Real fv_gold =
             (meso_v_0 + (meso_v_z * z) - (v_0 + (v_z * z))) * gain / dt;
-        const amrex::Real ft_gold =
+        const amrex::Real ft_full =
             (meso_t_0 + (meso_t_z * z) - (t_0 + (t_z * z))) * gain / dt;
+        const amrex::Real ft_gold = ft_full * cut.weight(z);
         EXPECT_NEAR(fu[i], fu_gold, tol) << "z = " << z;
         EXPECT_NEAR(fv[i], fv_gold, tol) << "z = " << z;
         EXPECT_NEAR(ft[i], ft_gold, tol) << "z = " << z;
+        if (cut.active) {
+            if (z < cut_bottom) {
+                EXPECT_NEAR(ft[i], 0.0_rt, tol) << "z = " << z;
+                ++n_below;
+            } else if (z > cut_top) {
+                EXPECT_NEAR(ft[i], ft_full, tol) << "z = " << z;
+                ++n_above;
+            } else {
+                ++n_inside;
+            }
+        }
+    }
+    if (cut.active) {
+        EXPECT_GT(n_below, 0);
+        EXPECT_GT(n_above, 0);
+        EXPECT_EQ(n_inside > 0, cut.thickness > 0.0_rt);
     }
 }
 
@@ -251,6 +314,26 @@ TEST_F(ABLStatsMesoTest, stats_meso_forcing_below_forcing_level)
 TEST_F(ABLStatsMesoTest, stats_meso_forcing_at_forcing_level)
 {
     check_meso_forcing_output(1);
+}
+
+// Lower cut at 300 m: the 128 heights of level 1 (dz = 7.8125 m) are the
+// forcing heights, 13 of them inside the 250-350 m layer, none at 300 m
+TEST_F(ABLStatsMesoTest, stats_meso_forcing_theta_lower_cut_linear)
+{
+    check_meso_forcing_output(
+        1, LowerCut{true, 300.0_rt, 100.0_rt, std::string("linear")});
+}
+
+TEST_F(ABLStatsMesoTest, stats_meso_forcing_theta_lower_cut_cosine)
+{
+    check_meso_forcing_output(
+        1, LowerCut{true, 300.0_rt, 100.0_rt, std::string("cosine")});
+}
+
+TEST_F(ABLStatsMesoTest, stats_meso_forcing_theta_lower_cut_sharp)
+{
+    check_meso_forcing_output(
+        1, LowerCut{true, 300.0_rt, 0.0_rt, std::string("linear")});
 }
 
 } // namespace kynema_sgf_tests
