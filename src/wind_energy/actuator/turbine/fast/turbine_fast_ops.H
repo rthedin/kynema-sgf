@@ -44,6 +44,16 @@ struct ReadInputsOp<TurbineFast, SrcTrait>
             pp.get("openfast_restart_file", tf.checkpoint_file);
         } else {
             pp.get("openfast_input_file", tf.input_file);
+            // OpenFAST appends .T<id> to the output root of a turbine with an
+            // id above 0. A turbine whose input file no other OpenFAST turbine
+            // reads is given id 0 (FastIface), so that its outputs carry the
+            // name of its input file.
+            tf.unique_input_root =
+                ::kynema_sgf::actuator::utils::input_file_root_is_unique(
+                    ::kynema_sgf::actuator::utils::actuator_input_strings(
+                        {"TurbineFastLine", "TurbineFastDisk"},
+                        "openfast_input_file"),
+                    data.info().id);
         }
 
         // Check if user wants to override density checks

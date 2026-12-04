@@ -1,7 +1,11 @@
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 
 #include "src/wind_energy/actuator/actuator_utils.H"
 #include "src/wind_energy/actuator/actuator_types.H"
+#include "src/core/MultiParser.H"
+#include "AMReX_ParmParse.H"
 
 namespace kynema_sgf::actuator::utils {
 
@@ -87,6 +91,65 @@ void determine_root_proc(ActInfo& info, amrex::Vector<int>& act_proc_count)
         // velocities sampled. Individual actuator instances can override this
         info.sample_vel_in_proc = info.actuator_in_proc;
     }
+}
+
+std::string input_file_root(const std::string& input_file)
+{
+    // Only the directory is resolved: OpenFAST names the outputs after the
+    // file name it is given, also when that file is a link to another one
+    const std::filesystem::path input_path(input_file);
+    const std::filesystem::path dir =
+        std::filesystem::absolute(input_path).parent_path();
+    std::error_code ec;
+    std::filesystem::path root = std::filesystem::weakly_canonical(dir, ec);
+    if (ec) {
+        // e.g. a directory of the path that cannot be read: no links resolved
+        root = dir.lexically_normal();
+    }
+    root /= input_path.filename();
+    root.replace_extension();
+    return root.string();
+}
+
+bool input_file_root_is_unique(
+    const amrex::Vector<std::string>& input_files, const int idx)
+{
+    const int nfiles = static_cast<int>(input_files.size());
+    if ((idx < 0) || (idx >= nfiles) || input_files[idx].empty()) {
+        return false;
+    }
+    const std::string root = input_file_root(input_files[idx]);
+    for (int i = 0; i < nfiles; ++i) {
+        if ((i != idx) && !input_files[i].empty() &&
+            (input_file_root(input_files[i]) == root)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+amrex::Vector<std::string> actuator_input_strings(
+    const std::set<std::string>& types, const std::string& key)
+{
+    const std::string identifier{"Actuator"};
+    amrex::ParmParse pp(identifier);
+    amrex::Vector<std::string> labels;
+    pp.queryarr("labels", labels);
+    amrex::Vector<std::string> values(labels.size());
+    for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+        const std::string prefix = identifier + "." + labels[i];
+        amrex::ParmParse pp1(prefix);
+        std::string type;
+        pp.query("type", type);
+        pp1.query("type", type);
+        if (!types.contains(type)) {
+            continue;
+        }
+        const ::kynema_sgf::utils::MultiParser inp(
+            identifier + "." + type, prefix);
+        inp.query(key, values[i]);
+    }
+    return values;
 }
 
 } // namespace kynema_sgf::actuator::utils

@@ -450,6 +450,22 @@ Example for ``TurbineFastLine``::
    start-up when ``time.checkpoint_time_interval`` is set, because OpenFAST
    would write its checkpoints one time step after the flow solver.
 
+.. input_param:: Actuator.WTG01.openfast_input_file
+
+   **type:** String, required with ``openfast_sim_mode = init`` or ``replay``
+
+   OpenFAST input file (``.fst``) of the turbine. OpenFAST names the output
+   files of the turbine after it: ``<fst root>.out``, ``<fst root>.sum``,
+   ``<fst root>.<OpenFAST step>.chkp`` and so on, where ``<fst root>`` is
+   the path of the input file without the extension. When several turbines
+   read input files with the same root, ``.T<n>`` follows the root of each of
+   them, ``n`` being the position of the turbine in ``Actuator.labels``
+   counted from 0 (nothing for position 0), so that their outputs stay apart.
+   Two paths have the same root when they differ only in the extension or in
+   the way they reach the directory (``./``, ``..``, a link to a directory);
+   a file that is a link to another file keeps its own name. With OpenFAST 3,
+   ``.T<n>`` follows the root of every turbine but the one at position 0.
+
 .. input_param:: Actuator.WTG01.openfast_restart_file
 
    **type:** String, required with ``openfast_sim_mode = restart``

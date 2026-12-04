@@ -3,6 +3,10 @@
 #include "src/core/vs/vector_space.H"
 #include "src/wind_energy/actuator/actuator_utils.H"
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include "AMReX_ParmParse.H"
 #include "AMReX_REAL.H"
 
 using namespace amrex::literals;
@@ -105,6 +109,105 @@ TEST(CylindricalTransformation, distances_on_rotated_shifted_circle)
         << "angle in degress: " << utils::degrees(d[1]);
     EXPECT_NEAR(
         1.0_rt, d[2], std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt);
+}
+
+TEST(OpenFASTInputFileRoot, absolute_path_without_extension)
+{
+    const std::string fast_inp_t1 =
+        std::filesystem::weakly_canonical(
+            std::filesystem::current_path() / "fast_inp" / "T1")
+            .string();
+    EXPECT_EQ(act::input_file_root("fast_inp/T1.fst"), fast_inp_t1);
+    EXPECT_EQ(
+        act::input_file_root("./fast_inp/../fast_inp/T1.fst"), fast_inp_t1);
+    // Only the last extension goes, not the dots of the directories
+    EXPECT_EQ(act::input_file_root("/a/b.c/T1.v5.fst"), "/a/b.c/T1.v5");
+}
+
+TEST(OpenFASTInputFileRoot, path_through_a_link)
+{
+    // OpenFAST writes the outputs of both spellings to the same files
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::current_path() / "openfast_input_file_root_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "inputs");
+    fs::create_directory_symlink(dir / "inputs", dir / "link");
+    EXPECT_EQ(
+        act::input_file_root((dir / "link" / "T1.fst").string()),
+        act::input_file_root((dir / "inputs" / "T1.fst").string()));
+    EXPECT_EQ(
+        act::input_file_root((dir / "link" / "T1.fst").string()),
+        (fs::canonical(dir / "inputs") / "T1").string());
+
+    // A file that links to another keeps its own name: OpenFAST writes the
+    // outputs of T1.fst -> T0.fst to T1.*
+    std::ofstream(dir / "inputs" / "T0.fst") << "OpenFAST input\n";
+    fs::create_symlink("T0.fst", dir / "inputs" / "T1.fst");
+    EXPECT_EQ(
+        act::input_file_root((dir / "inputs" / "T1.fst").string()),
+        (fs::canonical(dir / "inputs") / "T1").string());
+    const amrex::Vector<std::string> input_files{
+        (dir / "inputs" / "T0.fst").string(),
+        (dir / "inputs" / "T1.fst").string()};
+    EXPECT_TRUE(act::input_file_root_is_unique(input_files, 0));
+    EXPECT_TRUE(act::input_file_root_is_unique(input_files, 1));
+    fs::remove_all(dir);
+}
+
+TEST(OpenFASTInputFileRoot, unique_root)
+{
+    const amrex::Vector<std::string> input_files{"T0.fst",   "fast_inp/T1.fst",
+                                                 "./T0.fst", "",
+                                                 "T0.dat",   "fast_inp/T5.fst"};
+    // T0.fst, ./T0.fst and T0.dat share the root T0
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, 0));
+    EXPECT_TRUE(act::input_file_root_is_unique(input_files, 1));
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, 2));
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, 3));
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, 4));
+    EXPECT_TRUE(act::input_file_root_is_unique(input_files, 5));
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, 6));
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, -1));
+}
+
+class ActuatorInputStringsTest : public AmrexTest
+{};
+
+//! Labels and prefixes as Actuator::pre_init_actions reads them
+TEST_F(ActuatorInputStringsTest, openfast_input_files_of_the_labels)
+{
+    {
+        amrex::ParmParse pp("Actuator");
+        pp.addarr("labels", amrex::Vector<std::string>{"T0", "T1", "T2", "D0"});
+        pp.add("type", std::string("TurbineFastLine"));
+        pp.add(
+            "TurbineFastLine.openfast_input_file", std::string("shared.fst"));
+        pp.add("T1.openfast_input_file", std::string("T1.fst"));
+        pp.add("T2.type", std::string("TurbineFastDisk"));
+        pp.add("T2.openfast_input_file", std::string("./shared.fst"));
+        pp.add("D0.type", std::string("UniformCtDisk"));
+        pp.add("D0.openfast_input_file", std::string("D0.fst"));
+    }
+    const auto input_files = act::actuator_input_strings(
+        {"TurbineFastLine", "TurbineFastDisk"}, "openfast_input_file");
+    ASSERT_EQ(static_cast<int>(input_files.size()), 4);
+    EXPECT_EQ(input_files[0], "shared.fst");
+    EXPECT_EQ(input_files[1], "T1.fst");
+    EXPECT_EQ(input_files[2], "./shared.fst");
+    EXPECT_EQ(input_files[3], "");
+    // OpenFAST gets id 0 only for T1: T0 and T2 keep their ids and .T<id>
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, 0));
+    EXPECT_TRUE(act::input_file_root_is_unique(input_files, 1));
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, 2));
+    EXPECT_FALSE(act::input_file_root_is_unique(input_files, 3));
+}
+
+TEST_F(ActuatorInputStringsTest, no_labels)
+{
+    EXPECT_TRUE(
+        act::actuator_input_strings(
+            {"TurbineFastLine", "TurbineFastDisk"}, "openfast_input_file")
+            .empty());
 }
 
 } // namespace
