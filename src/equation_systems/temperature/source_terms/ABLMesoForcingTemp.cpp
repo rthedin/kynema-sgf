@@ -9,6 +9,7 @@
 #include "AMReX_ParmParse.H"
 #include "AMReX_Print.H"
 #include <memory>
+#include <numbers>
 
 using namespace amrex::literals;
 
@@ -34,9 +35,59 @@ ABLMesoForcingTemp::ABLMesoForcingTemp(const CFDSim& sim)
         !m_update_transition_height) {
         indirect_forcing_init(); // do this once
     }
+
+    amrex::ParmParse pp(identifier());
+    if (pp.query("forcing_lower_height", m_lower_height) == 1) {
+        if (m_tendency) {
+            amrex::Abort(
+                "ABLMesoForcingTemp: forcing_lower_height is not supported "
+                "with tendency forcing");
+        }
+        m_lower_cut = true;
+        pp.query("forcing_lower_thickness", m_lower_thickness);
+        pp.query("forcing_lower_shape", m_lower_shape);
+        m_lower_shape = amrex::toLower(m_lower_shape);
+        if (m_lower_thickness < 0.0_rt) {
+            amrex::Abort(
+                "ABLMesoForcingTemp: forcing_lower_thickness must be >= 0");
+        }
+        if ((m_lower_shape != "linear") && (m_lower_shape != "cosine")) {
+            amrex::Abort(
+                "ABLMesoForcingTemp: forcing_lower_shape must be linear or "
+                "cosine");
+        }
+        m_lower_weight.resize(m_nht);
+        amrex::Print() << "  lower cut of the temperature forcing at "
+                       << m_lower_height << " m, transition thickness "
+                       << m_lower_thickness << " m (centred), shape "
+                       << m_lower_shape << "; weight per height:" << '\n';
+        for (int ih = 0; ih < m_nht; ih++) {
+            m_lower_weight[ih] = lower_cut_weight(m_zht[ih]);
+            amrex::Print() << "  " << m_zht[ih] << " " << m_lower_weight[ih]
+                           << '\n';
+        }
+    }
 }
 
 ABLMesoForcingTemp::~ABLMesoForcingTemp() = default;
+
+amrex::Real ABLMesoForcingTemp::lower_cut_weight(const amrex::Real z) const
+{
+    if (m_lower_thickness <= 0.0_rt) {
+        return (z >= m_lower_height) ? 1.0_rt : 0.0_rt;
+    }
+    const amrex::Real s = amrex::min<amrex::Real>(
+        amrex::max<amrex::Real>(
+            (z - (m_lower_height - (0.5_rt * m_lower_thickness))) /
+                m_lower_thickness,
+            0.0_rt),
+        1.0_rt);
+    if (m_lower_shape == "cosine") {
+        return 0.5_rt *
+               (1.0_rt - std::cos(std::numbers::pi_v<amrex::Real> * s));
+    }
+    return s;
+}
 
 void ABLMesoForcingTemp::mean_temperature_init(const ABLMesoscaleInput& ncfile)
 {
@@ -217,6 +268,12 @@ amrex::Real ABLMesoForcingTemp::mean_temperature_heights(
             for (int ih = 0; ih < m_nht; ih++) {
                 amrex::Print() << m_zht[ih] << " " << error_T[ih] << '\n';
             }
+        }
+    }
+
+    if (m_lower_cut) {
+        for (int ih = 0; ih < m_nht; ih++) {
+            error_T[ih] = error_T[ih] * m_lower_weight[ih];
         }
     }
 

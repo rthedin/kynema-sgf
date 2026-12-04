@@ -185,4 +185,74 @@ TEST_F(ABLSurfaceTemperatureTest, heat_flux_timetable_header_only)
         kynema_sgf::ABLWallFunction wall_func(sim()), std::runtime_error);
 }
 
+// ABL::pre_advance_work calls update_umean and then, with ABLMesoForcingTemp,
+// update_tflux with the flux of the mesoscale file. That flux applies only to
+// a constant surface heat flux, not to the time tables.
+
+TEST_F(ABLSurfaceTemperatureTest, meso_tflux_keeps_heat_flux_timetable)
+{
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+    write_time_table(
+        "abl_meso_flux_table.txt", "time\tflux", {0.0_rt, 10.0_rt},
+        {0.05_rt, 0.15_rt});
+    populate_parameters();
+    {
+        amrex::ParmParse pp("ABL");
+        pp.add("surface_temp_flux_timetable", "abl_meso_flux_table.txt");
+    }
+    setup_fields();
+
+    kynema_sgf::VelPlaneAveraging vpa(sim(), 2, -1);
+    kynema_sgf::FieldPlaneAveraging tpa(
+        sim().repo().get_field("temperature"), sim().time(), 2, -1);
+    vpa();
+    tpa();
+
+    kynema_sgf::ABLWallFunction wall_func(sim());
+    wall_func.init_log_law_height(0);
+    const auto& mo = wall_func.mo();
+
+    wall_func.update_umean(vpa, tpa);
+    EXPECT_NEAR(mo.surf_temp_flux, 0.05_rt, tol);
+
+    wall_func.update_tflux(0.0_rt);
+    EXPECT_NEAR(mo.surf_temp_flux, 0.05_rt, tol);
+}
+
+TEST_F(ABLSurfaceTemperatureTest, meso_tflux_keeps_near_surface_temperature)
+{
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+    write_time_table(
+        "abl_meso_near_surface_table.txt", "time\ttemperature",
+        {0.0_rt, 10.0_rt}, {301.0_rt, 299.0_rt});
+    populate_parameters();
+    {
+        amrex::ParmParse pp("ABL");
+        pp.add(
+            "near_surface_temp_timetable", "abl_meso_near_surface_table.txt");
+        pp.add("near_surface_height", 2.0_rt);
+    }
+    setup_fields();
+
+    kynema_sgf::VelPlaneAveraging vpa(sim(), 2, -1);
+    kynema_sgf::FieldPlaneAveraging tpa(
+        sim().repo().get_field("temperature"), sim().time(), 2, -1);
+    vpa();
+    tpa();
+
+    kynema_sgf::ABLWallFunction wall_func(sim());
+    wall_func.init_log_law_height(0);
+    const auto& mo = wall_func.mo();
+
+    // Warm near-surface air under 300 K air: upward heat flux
+    wall_func.update_umean(vpa, tpa);
+    const amrex::Real flux = mo.surf_temp_flux;
+    EXPECT_GT(flux, 0.0_rt);
+
+    wall_func.update_tflux(0.0_rt);
+    EXPECT_NEAR(mo.surf_temp_flux, flux, tol);
+}
+
 } // namespace kynema_sgf_tests

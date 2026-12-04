@@ -153,3 +153,37 @@ profiles may be applied.
    parameter and include the time-varying ``transition_height`` variable within
    the :input_param:`ABL.mesoscale_forcing` datafile.
 
+
+Lower Cut of the Temperature Forcing
+------------------------------------
+The following parameters apply to ``ABLMesoForcingTemp`` only. They remove the
+temperature forcing near the surface, e.g., when the near-surface temperature
+is set by a surface cooling rate rather than by the mesoscale profile. The
+temperature forcing profile, after the forcing scheme and any
+:input_param:`ABLMesoForcing*.forcing_transition`, is multiplied by a weight
+that is 0 below forcing_lower_height - forcing_lower_thickness / 2, 1 above
+forcing_lower_height + forcing_lower_thickness / 2, and ramps between them.
+Not supported with :input_param:`ABL.tendency_forcing`.
+
+.. input_param:: ABLMesoForcingTemp.forcing_lower_height
+
+   **type:** Real, optional
+
+   Height (m) of the center of the transition layer. Setting it enables the
+   lower cut.
+
+.. input_param:: ABLMesoForcingTemp.forcing_lower_thickness
+
+   **type:** Real, optional, default = 0
+
+   Thickness (m) of the transition layer, centered on
+   :input_param:`ABLMesoForcingTemp.forcing_lower_height`. With 0 the weight is
+   a step: 0 below :input_param:`ABLMesoForcingTemp.forcing_lower_height`, 1 at
+   and above it.
+
+.. input_param:: ABLMesoForcingTemp.forcing_lower_shape
+
+   **type:** String, optional, default = "linear"
+
+   Shape of the weight across the transition layer: "linear" or "cosine"
+   (0.5 (1 - cos(pi s)), with s going from 0 to 1 across the layer).

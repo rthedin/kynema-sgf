@@ -56,6 +56,19 @@ private:
 
     // this should be m_ind_polyOrder+1 (currently, cubic polynomial is assumed)
     amrex::Array<amrex::Real, 4> m_poly_coeff_theta;
+
+    //! Optional lower cut of the temperature forcing: the forcing profile is
+    //! multiplied by a weight that is 0 below forcing_lower_height - 0.5 *
+    //! forcing_lower_thickness, 1 above forcing_lower_height + 0.5 *
+    //! forcing_lower_thickness, and ramps between them (linear or cosine)
+    bool m_lower_cut{false};
+    amrex::Real m_lower_height{0.0};
+    amrex::Real m_lower_thickness{0.0};
+    std::string m_lower_shape{"linear"};
+    amrex::Vector<amrex::Real> m_lower_weight;
+
+    //! Weight of the lower cut at height z
+    amrex::Real lower_cut_weight(amrex::Real z) const;
 };
 
 } // namespace kynema_sgf::pde::temperature
