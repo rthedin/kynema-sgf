@@ -3,6 +3,7 @@
 
 #include <set>
 #include <cmath>
+#include <string>
 #include "src/core/vs/vector_space.H"
 #include "src/utilities/index_operations.H"
 #include "AMReX_AmrCore.H"
@@ -31,6 +32,35 @@ std::set<int> determine_influenced_procs(
 
 void determine_root_proc(
     ActInfo& /*info*/, amrex::Vector<int>& /*act_proc_count*/);
+
+/** Root that OpenFAST gives the output files of an input file
+ *
+ *  OpenFAST names the outputs of a turbine after its input file without the
+ *  extension (FAST_Init). The directory of the file is made absolute, with
+ *  its symbolic links resolved, so that two spellings of one directory, e.g.
+ *  ``a.fst``, ``./a.fst`` or a path through a linked directory, give one root.
+ *  The file name stays as given: a file ``b.fst`` that links to ``a.fst``
+ *  has the root ``b``, as OpenFAST writes its outputs to ``b.*``.
+ */
+std::string input_file_root(const std::string& input_file);
+
+/** True if no other non-empty entry of input_files has the root of entry idx
+ *
+ *  False for an empty entry and for an index outside of the list.
+ */
+bool input_file_root_is_unique(
+    const amrex::Vector<std::string>& input_files, const int idx);
+
+/** Value of the string input key of every actuator of Actuator.labels whose
+ *  type is one of types, in the order of the labels
+ *
+ *  Read as Actuator::pre_init_actions reads the inputs of an actuator:
+ *  Actuator.<label>.key, else Actuator.<type>.key. Empty for the other
+ *  actuators and for those without the key; an empty list without
+ *  Actuator.labels.
+ */
+amrex::Vector<std::string> actuator_input_strings(
+    const std::set<std::string>& types, const std::string& key);
 
 /** Distance from an actuator point, in units of epsilon, where the Gaussian
  *  of gaussian3d is cut off

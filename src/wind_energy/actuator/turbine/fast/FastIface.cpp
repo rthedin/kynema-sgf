@@ -346,9 +346,15 @@ void ExtTurbIface<FastTurbine, FastSolverData>::ext_init_turbine(
 
 #if OPENFAST_VERSION_MAJOR >= 4
     char out_file[fast_strlen()];
+    // OpenFAST uses this id only to name the outputs, appending .T<id> to the
+    // root of the input file when the id is above 0, and in its status line.
+    // A turbine whose input file no other turbine reads passes 0, so that its
+    // outputs carry the name of its input file; turbines that share an input
+    // file keep their global id, which keeps their outputs apart.
+    int turb_id_for_name = fi.unique_input_root ? 0 : fi.tid_global;
     fast_func(
         FAST_ExtInfw_Init, &fi.tid_local, &fi.stop_time, inp_file.begin(),
-        &fi.tid_global, out_file, &fi.num_pts_blade, &fi.num_pts_tower,
+        &turb_id_for_name, out_file, &fi.num_pts_blade, &fi.num_pts_tower,
         fi.base_pos.begin(), &abort_lev, &fi.dt_cfd, &fi.dt_ext,
         &m_solver_data.m_inflow_type, &fi.num_blades, &fi.num_blade_elem,
         &fi.num_tower_elem, &fi.chord_cluster_type, &fi.to_cfd, &fi.from_cfd);

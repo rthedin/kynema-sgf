@@ -54,6 +54,11 @@ struct ExternalTurbine
     //! External input file
     std::string input_file;
 
+    //! True when no other turbine reads an input file of the same root
+    //! (utils::input_file_root_is_unique): OpenFAST then gets turbine id 0 and
+    //! names the outputs after the input file alone
+    bool unique_input_root{false};
+
     //! Checkpoint file name
     std::string checkpoint_file;
 
