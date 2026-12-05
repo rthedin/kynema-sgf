@@ -1,0 +1,70 @@
+# eb_drag_box_amr with level 1 tagged on the surface of the building only:
+# FieldRefinement grad_error on eb_blank, a field without a fill operator,
+# regridded every 2 steps. Only the cells where eb_blank changes are tagged.
+
+# Time
+time.stop_time               = 100.0
+time.max_step                = 10
+time.fixed_dt                = 0.5
+time.plot_interval           = 10
+time.checkpoint_interval     = -1
+time.regrid_interval         = 2
+
+# Mesh: dx = dz = 31.25 m on level 0 and 15.625 m on level 1
+geometry.prob_lo             = 0.0 0.0 0.0
+geometry.prob_hi             = 1000.0 1000.0 500.0
+geometry.is_periodic         = 1 1 0
+amr.n_cell                   = 32 32 16
+amr.max_level                = 1
+amr.max_grid_size            = 16
+amr.blocking_factor          = 4
+
+tagging.labels               = body
+tagging.body.type            = FieldRefinement
+tagging.body.field_name      = eb_blank
+tagging.body.grad_error      = 1.0e-3
+
+# Flow (settings of abl_godunov)
+incflo.physics               = ABL EBDrag
+incflo.density               = 1.0
+incflo.gravity               = 0.0 0.0 -9.81
+incflo.velocity              = 6.128355544951824 5.142300877492314 0.0
+incflo.use_godunov           = 1
+incflo.diffusion_type        = 1
+transport.viscosity          = 1.0e-5
+transport.laminar_prandtl    = 0.7
+transport.turbulent_prandtl  = 0.3333
+transport.reference_temperature = 300.0
+turbulence.model             = Smagorinsky
+Smagorinsky_coeffs.Cs        = 0.135
+
+# ABL
+ABL.temperature_heights      = 0.0 400.0 500.0
+ABL.temperature_values       = 300.0 300.0 302.0
+ABL.kappa                    = 0.41
+ABL.surface_roughness_z0     = 0.1
+
+# Boundaries
+zlo.type                     = wall_model
+zhi.type                     = slip_wall
+zhi.temperature_type         = fixed_gradient
+zhi.temperature              = 0.003
+
+# Sources
+ICNS.source_terms            = BoussinesqBuoyancy CoriolisForcing ABLForcing EBDragForcing
+CoriolisForcing.latitude     = 41.3
+ABLForcing.abl_forcing_height = 90.0
+EBDragForcing.drag_coefficient = 10.0
+Temperature.source_terms     = EBDragTempForcing
+EBDragTempForcing.drag_coefficient = 1.0
+EBDragTempForcing.use_idw_soil_temp_model = true
+EBDragTempForcing.idw_x      = 420.0 560.0
+EBDragTempForcing.idw_y      = 500.0 500.0
+EBDragTempForcing.idw_z      = 80.0 80.0
+EBDragTempForcing.idw_temp   = 296.0 304.0
+
+# Body: a 170 m x 130 m x 150 m building on the ground; its faces cut cells
+eb2.geom_type                = box
+eb2.box_lo                   = 405.0 435.0 -100.0
+eb2.box_hi                   = 575.0 565.0 150.0
+eb2.box_has_fluid_inside     = 0
