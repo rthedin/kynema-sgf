@@ -290,44 +290,97 @@ TerrainSideWall terrain_side_wall_treatment()
     return TerrainSideWall::open;
 }
 
+TerrainSideWall terrain_side_wall_momentum_treatment()
+{
+    std::string treatment{"open"};
+    amrex::ParmParse pp("DragForcing");
+    pp.query("side_wall_treatment", treatment);
+    if (treatment == "open") {
+        return TerrainSideWall::open;
+    }
+    if (treatment == "log_law") {
+        return TerrainSideWall::log_law;
+    }
+    amrex::Abort(
+        "DragForcing.side_wall_treatment must be open or log_law, not " +
+        treatment);
+    return TerrainSideWall::open;
+}
+
+bool terrain_side_walls_needed()
+{
+    return (terrain_side_wall_treatment() != TerrainSideWall::open) ||
+           (terrain_side_wall_momentum_treatment() != TerrainSideWall::open);
+}
+
+namespace {
+void require_source_term(
+    const std::string& key, const std::string& eqn, const std::string& source)
+{
+    amrex::Vector<std::string> sources;
+    {
+        amrex::ParmParse pp(eqn);
+        pp.queryarr("source_terms", sources);
+    }
+    if (std::find(sources.begin(), sources.end(), source) == sources.end()) {
+        amrex::Abort(key + " needs " + source + " in " + eqn + ".source_terms");
+    }
+}
+} // namespace
+
 bool close_terrain_side_walls(
     const kynema_sgf::FieldRepo& repo, const std::string& field_name)
 {
-    if ((field_name != "temperature") ||
-        (terrain_side_wall_treatment() == TerrainSideWall::open)) {
+    std::string key;
+    std::string eqn;
+    std::string source;
+    if ((field_name == "temperature") &&
+        (terrain_side_wall_treatment() != TerrainSideWall::open)) {
+        key = "DragTempForcing.side_wall_treatment other than open";
+        eqn = "Temperature";
+        source = "DragTempForcing";
+    } else if (
+        (field_name == "velocity") &&
+        (terrain_side_wall_momentum_treatment() != TerrainSideWall::open)) {
+        key = "DragForcing.side_wall_treatment = log_law";
+        eqn = "ICNS";
+        source = "DragForcing";
+    } else {
         return false;
     }
-    if (!repo.int_field_exists("terrain_blank")) {
+    if (!repo.int_field_exists(terrain_blank_periodic_name)) {
         amrex::Abort(
-            "DragTempForcing.side_wall_treatment other than open needs the "
-            "TerrainDrag physics (terrain_blank)");
+            key +
+            " needs the TerrainDrag physics "
+            "(terrain_blank)");
     }
-    amrex::Vector<std::string> sources;
-    {
-        amrex::ParmParse pp("Temperature");
-        pp.queryarr("source_terms", sources);
-    }
-    if (std::find(sources.begin(), sources.end(), "DragTempForcing") ==
-        sources.end()) {
-        amrex::Abort(
-            "DragTempForcing.side_wall_treatment other than open needs "
-            "DragTempForcing in Temperature.source_terms");
-    }
+    require_source_term(key, eqn, source);
     return true;
 }
 
-amrex::iMultiFab periodic_terrain_blank(
-    const amrex::iMultiFab& blank, const amrex::Geometry& geom)
+void fill_terrain_blank_periodic(
+    const amrex::iMultiFab& blank,
+    amrex::iMultiFab& periodic,
+    const amrex::Geometry& geom)
 {
-    AMREX_ALWAYS_ASSERT(blank.nGrow() >= 1);
-    amrex::iMultiFab bl(
-        blank.boxArray(), blank.DistributionMap(), 1, amrex::IntVect(1));
-    amrex::iMultiFab::Copy(bl, blank, 0, 0, 1, amrex::IntVect(1));
-    bl.FillBoundary(geom.periodicity());
-    return bl;
+    AMREX_ALWAYS_ASSERT(
+        (blank.nGrow() >= 1) && (periodic.nGrow() >= 1) &&
+        (blank.boxArray() == periodic.boxArray()));
+    amrex::iMultiFab::Copy(periodic, blank, 0, 0, 1, amrex::IntVect(1));
+    periodic.FillBoundary(geom.periodicity());
 }
 
-// DragTempForcing.side_wall_treatment = adiabatic or log_law: the face of
+void close_terrain_side_faces(
+    amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>& b,
+    const kynema_sgf::FieldRepo& repo,
+    const int lev)
+{
+    close_terrain_side_faces(
+        b, repo.mesh().Geom(lev),
+        repo.get_int_field(terrain_blank_periodic_name)(lev));
+}
+
+// side_wall_treatment other than open: the face of
 //  direction d at index iv lies between the cells iv - e_d and iv.
 void close_terrain_side_faces(
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>& b,
@@ -335,8 +388,8 @@ void close_terrain_side_faces(
     const amrex::iMultiFab& blank)
 {
     BL_PROFILE("kynema-sgf::diffusion::close_terrain_side_faces");
-    const amrex::iMultiFab bl = periodic_terrain_blank(blank, geom);
-    const auto& bl_arrs = bl.const_arrays();
+    AMREX_ALWAYS_ASSERT(blank.nGrow() >= 1);
+    const auto& bl_arrs = blank.const_arrays();
     const amrex::Box& domain = geom.Domain();
     for (int dir = 0; dir < 2; ++dir) {
         const bool periodic = geom.isPeriodic(dir);
@@ -356,7 +409,6 @@ void close_terrain_side_faces(
                 }
             });
     }
-    amrex::Gpu::streamSynchronize();
 }
 
 } // namespace diffusion

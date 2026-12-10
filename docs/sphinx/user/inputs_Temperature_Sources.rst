@@ -94,8 +94,10 @@ Section: Temperature Sources
         q = \frac{\kappa u_* (T_s - \theta)}{\ln(d / z_0)}, \qquad
         R = \sum_{\text{walls}} \frac{\kappa^2 U_p}{\ln^2(d / z_0)\,\Delta n},
 
-     and the relaxation is integrated exactly over the time step,
-     :math:`S = (1 - e^{-R \Delta t})\,(T_s - \theta) / \Delta t`.
+     and the relaxation over the time step is written in exponential form,
+     :math:`S = (1 - e^{-R \Delta t})\,(T_s - \theta) / \Delta t`, which is
+     exact with the Godunov scheme and bounded (first order) with the MOL
+     predictor-corrector.
      :math:`z_0` is ``terrainz0`` floored at :math:`10^{-4}` m and is also used
      for heat; :math:`\ln(d / z_0)` is floored at 1; :math:`\kappa` is
      :input_param:`ABL.kappa`. No stability correction is applied: the
@@ -106,7 +108,10 @@ Section: Temperature Sources
      centre is inside the roughness layer and the floor caps the exchange
      coefficient at :math:`\kappa^2`; the flux vanishes with :math:`U_p`, so
      free convection along a heated wall in still air is not represented.
-     :input_param:`DragTempForcing.soil_temperature` must be set.
+     :input_param:`DragTempForcing.soil_temperature` must be set. It is a
+     fixed wall temperature: the walls do not follow a ground cooling or
+     heating set with ``ABL.surface_stability_type``, so in a cooled stable
+     boundary layer they keep heating the air beside them.
 
    The z faces are not changed by any value: the top face of the blanked
    column is handled by :input_param:`DragTempForcing.blank_follow_fluid`.
@@ -115,7 +120,12 @@ Section: Temperature Sources
    ``Temperature.source_terms``, and are not available with ``OceanWaves``;
    ``log_law`` is not available with mesh mapping. Any other value aborts.
    The option is read with the temperature equation only. Heat carried by
-   advection through the side faces is not changed by this option.
+   advection through the side faces is not changed by this option. The
+   option is meant for steep terrain and buildings: on a resolved gentle
+   slope the staircase of blanked cells has vertical faces that are mesh
+   artefacts, and ``log_law`` adds an exchange on them as well. The momentum
+   counterpart is :input_param:`DragForcing.side_wall_treatment`; the two
+   are set independently.
 
 
 The following list of inputs are used with the `Temperature.source_terms = PerturbationForcing` option to add perturbation to the 

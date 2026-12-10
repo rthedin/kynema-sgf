@@ -239,9 +239,10 @@ void DragTempForcing::side_wall_log_law(
     const int lev, const FieldState fstate, amrex::MultiFab& src_term) const
 {
     const auto& geom = m_mesh.Geom(lev);
-    const amrex::iMultiFab bl = diffusion::periodic_terrain_blank(
-        m_sim.repo().get_int_field("terrain_blank")(lev), geom);
-    const auto& blank_arrs = bl.const_arrays();
+    const auto& blank_arrs =
+        m_sim.repo()
+            .get_int_field(diffusion::terrain_blank_periodic_name)(lev)
+            .const_arrays();
     const auto& vel_arrs =
         m_velocity.state(field_impl::dof_state(fstate))(lev).const_arrays();
     const auto& temperature_arrs =
@@ -295,11 +296,9 @@ void DragTempForcing::side_wall_log_law(
             if (rate > 0.0_rt) {
                 const amrex::Real theta = temperature_arrs[nbx](i, j, k);
                 src_arrs[nbx](i, j, k) +=
-                    (1.0_rt - std::exp(-rate * dt)) / dt * (T0 - theta);
+                    -std::expm1(-rate * dt) / dt * (T0 - theta);
             }
         });
-    // bl is freed on return
-    amrex::Gpu::streamSynchronize();
 }
 
 } // namespace kynema_sgf::pde::temperature

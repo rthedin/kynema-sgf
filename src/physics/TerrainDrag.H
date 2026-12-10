@@ -36,6 +36,9 @@ public:
 
     void convert_waves_to_terrain_fields();
 
+    //! Update terrain_blank_periodic of a level from terrain_blank
+    void fill_terrain_blank_periodic(int level, const amrex::Geometry& geom);
+
     [[nodiscard]] std::string wave_velocity_field_name() const
     {
         return m_wave_velocity_name;
@@ -55,6 +58,9 @@ private:
     IntField& m_terrain_blank;
     //! Terrain drag force term
     IntField& m_terrain_drag;
+    //! terrain_blank with periodic ghost cells, for the side-wall treatments;
+    //! declared only when one of them is not open
+    IntField* m_terrain_blank_periodic{nullptr};
 
     //! Terrain file
     std::string m_terrain_file{"terrain.amrwind"};

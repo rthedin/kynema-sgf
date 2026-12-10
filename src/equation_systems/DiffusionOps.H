@@ -66,6 +66,9 @@ public:
             if (m_mesh_mapping) {
                 diffusion::viscosity_to_uniform_space(b, m_pdefields.repo, lev);
             }
+            if (m_close_terrain_side_faces) {
+                diffusion::close_terrain_side_faces(b, m_pdefields.repo, lev);
+            }
             linop.setShearViscosity(lev, amrex::GetArrOfConstPtrs(b));
         }
     }
@@ -87,9 +90,7 @@ public:
                 diffusion::viscosity_to_uniform_space(b, m_pdefields.repo, lev);
             }
             if (m_close_terrain_side_faces) {
-                diffusion::close_terrain_side_faces(
-                    b, geom[lev],
-                    m_pdefields.repo.get_int_field("terrain_blank")(lev));
+                diffusion::close_terrain_side_faces(b, m_pdefields.repo, lev);
             }
             linop.setBCoeffs(lev, amrex::GetArrOfConstPtrs(b));
         }
@@ -109,8 +110,9 @@ protected:
 
     bool m_mesh_mapping{false};
 
-    //! DragTempForcing.side_wall_treatment: no diffusive flux through the x
-    //! and y faces between fluid and blanked cells (temperature only)
+    //! DragTempForcing.side_wall_treatment (temperature) and
+    //! DragForcing.side_wall_treatment (momentum): no diffusive flux through
+    //! the x and y faces between fluid and blanked cells
     bool m_close_terrain_side_faces{false};
 
     std::unique_ptr<LinOp> m_solver;

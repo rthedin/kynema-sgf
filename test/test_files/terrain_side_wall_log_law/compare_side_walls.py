@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Compare DragTempForcing.side_wall_treatment = open, adiabatic, log_law.
+"""Compare the side-wall treatments of DragTempForcing and DragForcing.
 
 Runs terrain_side_wall_log_law.inp once per treatment (or reads existing plot
-files with --no-run) and reports, at the last step:
+files with --no-run): DragTempForcing.side_wall_treatment = open, adiabatic
+and log_law with DragForcing.side_wall_treatment = open, and with --momentum
+also both set to log_law. Reports, at the last step:
 
 - the mean temperature of the fluid cells next to an x or y wall of the
   blanked building, below the roof (the cells that the side walls heat);
 - the mean temperature of the fluid cells right above the roof (heated
   through the roof face, which no treatment changes);
 - the heat stored in the fluid relative to the initial 300 K,
-  sum(T - 300) dV, in K m^3.
+  sum(T - 300) dV, in K m^3;
+- the mean wind speed of the side-wall air cells and of the blanked wall
+  cells.
 
 Needs numpy only (matplotlib for the optional figure). Reads single-level,
 uncompressed AMReX plot files.
@@ -21,7 +25,13 @@ import subprocess
 
 import numpy as np
 
-TREATMENTS = ("open", "adiabatic", "log_law")
+# (label, DragTempForcing.side_wall_treatment, DragForcing...)
+CASES = (
+    ("open", "open", "open"),
+    ("adiabatic", "adiabatic", "open"),
+    ("log_law", "log_law", "open"),
+)
+MOMENTUM_CASE = ("log_law + momentum", "log_law", "log_law")
 
 
 def read_plotfile(path):
@@ -106,7 +116,12 @@ def metrics(plt):
         adv += np.sum(
             np.where(blank != blank_hi, vf * (t_up - 300.0) * sign, 0.0)
         ) * dx[(axis + 1) % 3] * dx[2]
+    speed = np.sqrt(
+        f["velocityx"] ** 2 + f["velocityy"] ** 2 + f["velocityz"] ** 2
+    )
     return {
+        "speed_side": speed[side].mean(),
+        "speed_edge": speed[edge].mean(),
         "edge": temp[edge].mean(),
         "adv": adv,
         "side": temp[side].mean(),
@@ -126,37 +141,55 @@ def main():
     parser.add_argument(
         "--soil", type=float, default=320.0, help="soil temperature (K)"
     )
+    parser.add_argument(
+        "--outdir",
+        default=".",
+        help="directory for the plot files (default: current directory)",
+    )
+    parser.add_argument(
+        "--momentum",
+        action="store_true",
+        help="also run DragForcing.side_wall_treatment = log_law",
+    )
     args = parser.parse_args()
     here = pathlib.Path(__file__).resolve().parent
+    outdir = pathlib.Path(args.outdir).resolve()
+    outdir.mkdir(parents=True, exist_ok=True)
+    cases = CASES + ((MOMENTUM_CASE,) if args.momentum else ())
     rows = {}
-    for tr in TREATMENTS:
-        prefix = f"plt_{tr}_{args.soil:g}K_"
-        plt = here / f"{prefix}{args.steps:05d}"
+    for label, tr, mom in cases:
+        tag = tr if mom == "open" else f"{tr}_mom"
+        prefix = f"plt_{tag}_{args.soil:g}K_"
+        plt = outdir / f"{prefix}{args.steps:05d}"
         if not args.no_run:
             subprocess.run(
                 [
                     args.exe,
-                    "terrain_side_wall_log_law.inp",
+                    str(here / "terrain_side_wall_log_law.inp"),
+                    f"TerrainDrag.terrain_file={here / 'terrain.amrwind'}",
                     f"DragTempForcing.side_wall_treatment={tr}",
+                    f"DragForcing.side_wall_treatment={mom}",
                     f"time.max_step={args.steps}",
                     f"time.plot_interval={args.steps}",
                     f"DragTempForcing.soil_temperature={args.soil}",
                     f"io.plot_file={prefix}",
                 ],
-                cwd=here,
+                cwd=outdir,
                 check=True,
                 stdout=subprocess.DEVNULL,
             )
-        rows[tr] = metrics(plt)
+        rows[label] = metrics(plt)
     print(f"After {args.steps} steps; soil {args.soil:g} K, air 300 K")
     print("| side_wall_treatment | wall (blanked) cells (K) "
           "| side-wall air cells (K) | roof air cells (K) "
-          "| heat stored in air (K m^3) | advected out of walls (K m^3/s) |")
-    print("|---|---|---|---|---|---|")
-    for tr in TREATMENTS:
-        r = rows[tr]
-        print(f"| {tr} | {r['edge']:.3f} | {r['side']:.3f} | {r['roof']:.3f} "
-              f"| {r['stored']:.4g} | {r['adv']:.3g} |")
+          "| heat stored in air (K m^3) | advected out of walls (K m^3/s) "
+          "| speed, side-wall air (m/s) | speed, wall cells (m/s) |")
+    print("|---|---|---|---|---|---|---|---|")
+    for label, _, _ in cases:
+        r = rows[label]
+        print(f"| {label} | {r['edge']:.3f} | {r['side']:.3f} "
+              f"| {r['roof']:.3f} | {r['stored']:.4g} | {r['adv']:.3g} "
+              f"| {r['speed_side']:.3f} | {r['speed_edge']:.3f} |")
     print(f"({rows['open']['n_side']} side-wall cells)")
     if args.plot:
         import matplotlib
@@ -165,8 +198,9 @@ def main():
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots(figsize=(5, 3.2))
-        vals = [rows[tr]["side"] - 300.0 for tr in TREATMENTS]
-        ax.bar(TREATMENTS, vals, color=["#9aa5b1", "#4c78a8", "#f58518"])
+        labels = [c[0] for c in cases]
+        vals = [rows[lb]["side"] - 300.0 for lb in labels]
+        ax.bar(labels, vals, color="#4c78a8")
         ax.set_ylabel("side-wall cell T - 300 K")
         ax.set_title(f"Heated block, {args.steps} steps")
         fig.tight_layout()

@@ -1,5 +1,6 @@
 #include "src/physics/TerrainDrag.H"
 #include "src/CFDSim.H"
+#include "src/diffusion/diffusion.H"
 #include "AMReX_iMultiFab.H"
 #include "AMReX_MultiFabUtil.H"
 #include "AMReX_ParmParse.H"
@@ -46,6 +47,14 @@ TerrainDrag::TerrainDrag(CFDSim& sim)
     m_sim.io_manager().register_io_var("terrain_height");
     m_sim.io_manager().register_io_var("terrain_damping");
 
+    // DragTempForcing / DragForcing.side_wall_treatment read the blanking
+    // across periodic seams; kept here so that it is copied only when the
+    // blanking changes
+    if (diffusion::terrain_side_walls_needed()) {
+        m_terrain_blank_periodic = &sim.repo().declare_int_field(
+            diffusion::terrain_blank_periodic_name, 1, 1, 1);
+        m_terrain_blank_periodic->setVal(0);
+    }
     m_terrain_blank.setVal(0);
     m_terrain_drag.setVal(0);
     m_terrain_damping.setVal(0);
@@ -212,10 +221,14 @@ void TerrainDrag::initialize_fields(int level, const amrex::Geometry& geom)
             amrex::Real vertical_coeff = 0.0_rt;
             const amrex::Real x = prob_lo[0] + (i + 0.5_rt) * dx[0];
             const amrex::Real y = prob_lo[1] + (j + 0.5_rt) * dx[1];
-	    const amrex::Real cell_terrain_height = levelheight[nbx](i,j,k);
-            const amrex::Real z = (terrain_aware_damping)? amrex::max<amrex::Real>(
-                prob_lo[2] + ((k + 0.5_rt) * dx[2]) - cell_terrain_height,
-                0.5_rt * dx[2]):prob_lo[2] + (k + 0.5_rt) * dx[2];
+            const amrex::Real cell_terrain_height = levelheight[nbx](i, j, k);
+            const amrex::Real z =
+                (terrain_aware_damping)
+                    ? amrex::max<amrex::Real>(
+                          prob_lo[2] + ((k + 0.5_rt) * dx[2]) -
+                              cell_terrain_height,
+                          0.5_rt * dx[2])
+                    : prob_lo[2] + (k + 0.5_rt) * dx[2];
             if (x < damping_east_start) {
                 horizontal_coeff_east = 0.0_rt;
             } else if (x >= damping_east_end) {
@@ -292,6 +305,16 @@ void TerrainDrag::initialize_fields(int level, const amrex::Geometry& geom)
                     vertical_coeff + levelDamping[nbx](i, j, k, 0), 1.0_rt) /
                 horizontal_tau;
         });
+    fill_terrain_blank_periodic(level, geom);
+}
+
+void TerrainDrag::fill_terrain_blank_periodic(
+    const int level, const amrex::Geometry& geom)
+{
+    if (m_terrain_blank_periodic != nullptr) {
+        diffusion::fill_terrain_blank_periodic(
+            m_terrain_blank(level), (*m_terrain_blank_periodic)(level), geom);
+    }
 }
 
 void TerrainDrag::post_init_actions()
@@ -366,6 +389,7 @@ void TerrainDrag::convert_waves_to_terrain_fields()
                     levelDrag[nbx](i, j, k, 0) = 0;
                 }
             });
+        fill_terrain_blank_periodic(level, geom);
     }
 }
 

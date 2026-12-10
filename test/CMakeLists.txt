@@ -261,6 +261,11 @@ set_tests_properties(terraindrag_wall_treatment_abort PROPERTIES
                      PASS_REGULAR_EXPRESSION "TerrainDrag.wall_treatment must be original or improved, not improve")
 add_test_r(terrain_side_wall_adiabatic)
 add_test_r(terrain_side_wall_log_law)
+add_test_r(terrain_side_wall_momentum_log_law)
+# DragForcing.side_wall_treatment accepts only open or log_law
+add_test_r(dragforcing_side_wall_treatment_abort)
+set_tests_properties(dragforcing_side_wall_treatment_abort PROPERTIES
+                     PASS_REGULAR_EXPRESSION "DragForcing.side_wall_treatment must be open or log_law, not adiabatic")
 # DragTempForcing.side_wall_treatment accepts only open, adiabatic or log_law
 add_test_r(terraindrag_side_wall_treatment_abort)
 set_tests_properties(terraindrag_side_wall_treatment_abort PROPERTIES
