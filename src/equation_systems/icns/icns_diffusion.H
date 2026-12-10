@@ -32,6 +32,8 @@ public:
                 this->m_pdefields.field, amrex::Orientation::low),
             diffusion::get_diffuse_tensor_bc(
                 this->m_pdefields.field, amrex::Orientation::high));
+        this->m_close_terrain_side_faces = diffusion::close_terrain_side_walls(
+            this->m_pdefields.repo, this->m_pdefields.field.name());
     }
 
     template <typename Scheme>
@@ -60,6 +62,9 @@ public:
         , m_density(fields.repo.get_field("density"))
         , m_options(prefix, m_pdefields.field.name() + "_" + prefix)
         , m_mesh_mapping(mesh_mapping)
+        , m_close_terrain_side_faces(
+              diffusion::close_terrain_side_walls(
+                  fields.repo, fields.field.name()))
     {
         amrex::LPInfo isolve = m_options.lpinfo();
         amrex::LPInfo iapply;
@@ -158,6 +163,9 @@ public:
             if (m_mesh_mapping) {
                 diffusion::viscosity_to_uniform_space(b, repo, lev);
             }
+            if (m_close_terrain_side_faces) {
+                diffusion::close_terrain_side_faces(b, repo, lev);
+            }
             m_applier_scalar->setBCoeffs(lev, amrex::GetArrOfConstPtrs(b));
         }
 
@@ -208,6 +216,9 @@ public:
             if (m_mesh_mapping) {
                 diffusion::viscosity_to_uniform_space(b, repo, lev);
             }
+            if (m_close_terrain_side_faces) {
+                diffusion::close_terrain_side_faces(b, repo, lev);
+            }
             m_solver_scalar->setBCoeffs(lev, amrex::GetArrOfConstPtrs(b));
         }
 
@@ -242,6 +253,9 @@ protected:
     Field& m_density;
     MLMGOptions m_options;
     bool m_mesh_mapping{false};
+    //! DragForcing.side_wall_treatment = log_law: no diffusive flux through
+    //! the x and y faces between fluid and blanked cells
+    bool m_close_terrain_side_faces{false};
 
     std::unique_ptr<amrex::MLABecLaplacian> m_solver_scalar;
     std::unique_ptr<amrex::MLABecLaplacian> m_applier_scalar;
@@ -259,6 +273,9 @@ public:
         , m_density(fields.repo.get_field("density"))
         , m_options(prefix, m_pdefields.field.name() + "_" + prefix)
         , m_mesh_mapping(mesh_mapping)
+        , m_close_terrain_side_faces(
+              diffusion::close_terrain_side_walls(
+                  fields.repo, fields.field.name()))
     {
         amrex::LPInfo isolve = m_options.lpinfo();
         amrex::LPInfo iapply;
@@ -355,6 +372,9 @@ public:
                 if (m_mesh_mapping) {
                     diffusion::viscosity_to_uniform_space(b, repo, lev);
                 }
+                if (m_close_terrain_side_faces) {
+                    diffusion::close_terrain_side_faces(b, repo, lev);
+                }
 
                 m_applier_scalar[i]->setBCoeffs(
                     lev, amrex::GetArrOfConstPtrs(b));
@@ -419,6 +439,9 @@ public:
                 if (m_mesh_mapping) {
                     diffusion::viscosity_to_uniform_space(b, repo, lev);
                 }
+                if (m_close_terrain_side_faces) {
+                    diffusion::close_terrain_side_faces(b, repo, lev);
+                }
 
                 m_solver_scalar[i]->setBCoeffs(
                     lev, amrex::GetArrOfConstPtrs(b));
@@ -463,6 +486,9 @@ protected:
     Field& m_density;
     MLMGOptions m_options;
     bool m_mesh_mapping{false};
+    //! DragForcing.side_wall_treatment = log_law: no diffusive flux through
+    //! the x and y faces between fluid and blanked cells
+    bool m_close_terrain_side_faces{false};
 
     amrex::Array<std::unique_ptr<amrex::MLABecLaplacian>, AMREX_SPACEDIM>
         m_solver_scalar;

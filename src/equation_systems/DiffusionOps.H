@@ -66,6 +66,9 @@ public:
             if (m_mesh_mapping) {
                 diffusion::viscosity_to_uniform_space(b, m_pdefields.repo, lev);
             }
+            if (m_close_terrain_side_faces) {
+                diffusion::close_terrain_side_faces(b, m_pdefields.repo, lev);
+            }
             linop.setShearViscosity(lev, amrex::GetArrOfConstPtrs(b));
         }
     }
@@ -86,6 +89,9 @@ public:
             if (m_mesh_mapping) {
                 diffusion::viscosity_to_uniform_space(b, m_pdefields.repo, lev);
             }
+            if (m_close_terrain_side_faces) {
+                diffusion::close_terrain_side_faces(b, m_pdefields.repo, lev);
+            }
             linop.setBCoeffs(lev, amrex::GetArrOfConstPtrs(b));
         }
     }
@@ -103,6 +109,11 @@ protected:
     MLMGOptions m_options;
 
     bool m_mesh_mapping{false};
+
+    //! DragTempForcing.side_wall_treatment (temperature) and
+    //! DragForcing.side_wall_treatment (momentum): no diffusive flux through
+    //! the x and y faces between fluid and blanked cells
+    bool m_close_terrain_side_faces{false};
 
     std::unique_ptr<LinOp> m_solver;
     std::unique_ptr<LinOp> m_applier;
@@ -139,6 +150,8 @@ struct DiffusionOp<
                 this->m_pdefields.field, amrex::Orientation::low),
             diffusion::get_diffuse_scalar_bc(
                 this->m_pdefields.field, amrex::Orientation::high));
+        this->m_close_terrain_side_faces = diffusion::close_terrain_side_walls(
+            this->m_pdefields.repo, this->m_pdefields.field.name());
     }
 
     //! Computes the diffusion term that goes in the RHS

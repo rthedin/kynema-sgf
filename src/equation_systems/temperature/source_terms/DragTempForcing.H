@@ -6,6 +6,7 @@
 #include "src/CFDSim.H"
 #include "src/utilities/constants.H"
 #include "src/wind_energy/SurfaceStability.H"
+#include "src/diffusion/diffusion.H"
 #include "AMReX_REAL.H"
 
 using namespace amrex::literals;
@@ -36,6 +37,18 @@ public:
     void blank_follow_fluid(
         int lev, FieldState fstate, amrex::MultiFab& src_term) const;
 
+    /** With ``DragTempForcing.side_wall_treatment = log_law``: neutral
+     *  log-law heat flux toward the soil temperature in the fluid cells next
+     *  to the x and y walls of the blanked cells. Public because it launches
+     *  a device lambda.
+     *
+     *  @param lev Level to update
+     *  @param fstate State of the velocity and temperature fields
+     *  @param src_term Temperature source term updated by operator()
+     */
+    void side_wall_log_law(
+        int lev, FieldState fstate, amrex::MultiFab& src_term) const;
+
 private:
     const SimTime& m_time;
     const CFDSim& m_sim;
@@ -52,6 +65,9 @@ private:
     //! temperature (off by default, on with ``TerrainDrag.wall_treatment =
     //! improved``)
     bool m_blank_follow_fluid{false};
+    //! Treatment of the x and y walls of the blanked cells
+    //! (``DragTempForcing.side_wall_treatment``)
+    diffusion::TerrainSideWall m_side_wall{diffusion::TerrainSideWall::open};
 };
 
 } // namespace kynema_sgf::pde::temperature

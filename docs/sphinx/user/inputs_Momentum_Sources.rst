@@ -328,6 +328,60 @@ Section: Momentum Sources
    for the lack of resolution. Therefore, this option should remain set to false except in scenarios
    when the form drag is known to be under-resolved.
 
+.. input_param:: DragForcing.side_wall_treatment
+
+   **type:** String, optional, default = ``open``
+
+   Treatment of the vertical (x and y) faces between a fluid cell and a
+   blanked (terrain) cell in the momentum equation. The wall model of
+   ``DragForcing`` acts on the drag cells, which are found only above a
+   blanked cell, so the walls of steep terrain and buildings have no wall
+   model of their own.
+
+   - ``open``: unchanged behaviour. The blanked cells are pulled toward rest
+     by the drag, and the resolved diffusion between them and the air beside
+     them gives the side-wall stress.
+   - ``log_law``: the diffusion coefficient of these faces is set to zero in
+     the momentum equation (all three diffusion operators), and each fluid
+     cell next to a side wall receives a neutral log-law wall stress on the
+     velocity components parallel to the wall. With the wall distance
+     :math:`d = \Delta n / 2` and the velocity parallel to the wall
+     :math:`U_p` in that cell (for a wall normal to x, :math:`v` and
+     :math:`w`),
+
+     .. math::
+
+        u_* = \frac{\kappa U_p}{\ln(d / z_0)}, \qquad
+        R_c = \sum_{\text{walls} \parallel c}
+              \frac{\kappa^2 U_p}{\ln^2(d / z_0)\,\Delta n},
+
+     and the decay of each parallel component :math:`u_c` over the time
+     step is written in exponential form,
+     :math:`S_c = -(1 - e^{-R_c \Delta t})\,u_c / \Delta t`, which is exact
+     with the Godunov scheme and bounded (first order) with the MOL
+     predictor-corrector. This is the
+     stress :math:`u_*^2 u_c / U_p` spread over the cell. The wall-normal
+     component gets no stress. :math:`z_0` is ``terrainz0`` floored at
+     :math:`10^{-4}` m, :math:`\ln(d / z_0)` is floored at 1, and
+     :math:`\kappa` is :input_param:`ABL.kappa`. No stability correction is
+     applied: the Monin-Obukhov functions are written for a wall normal to
+     gravity. The friction velocity is taken from the fluid cell's own
+     velocity at :math:`d`, as in a standard wall function; the ground model
+     of the drag cells takes it from the cell above at :math:`1.5\,\Delta z`
+     and has no floor on the logarithm, so the two walls are not calibrated
+     identically.
+
+   The z faces and the drag of the blanked cells are not changed. Faces on a
+   non-periodic domain boundary are not treated as walls. ``log_law`` needs
+   ``TerrainDrag`` and ``DragForcing`` in ``ICNS.source_terms``, and is not
+   available with ``OceanWaves``, mesh mapping or
+   :input_param:`DragForcing.is_laminar`. Any other value aborts. The option
+   is meant for steep terrain and buildings: on a resolved gentle slope the
+   staircase of blanked cells has vertical faces that are mesh artefacts,
+   and ``log_law`` adds a wall stress on them as well. The
+   temperature counterpart is :input_param:`DragTempForcing.side_wall_treatment`;
+   the two are set independently.
+
 The following arguments are influential when ``MetMastForcing`` is included in
 :input_param:`ICNS.source_terms`. The source term relaxes the velocity towards
 met-mast and lidar measurements. Each measurement station is a horizontal

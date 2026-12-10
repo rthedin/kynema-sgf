@@ -5,6 +5,7 @@
 #include "AMReX_Random.H"
 #include "src/wind_energy/ABL.H"
 #include "src/physics/TerrainDrag.H"
+#include "src/diffusion/diffusion.H"
 #include "src/utilities/linear_interpolation.H"
 #include "src/utilities/io_utils.H"
 #include "src/utilities/constants.H"
@@ -178,6 +179,27 @@ DragForcing::DragForcing(const CFDSim& sim)
                 " needs the temperature field");
         }
         m_temperature = &sim.repo().get_field("temperature");
+    }
+    m_side_wall = diffusion::terrain_side_wall_momentum_treatment();
+    if (m_side_wall == diffusion::TerrainSideWall::log_law) {
+        // Blanking from ocean waves: the side faces are water surfaces
+        if (sim.physics_manager().contains("OceanWaves")) {
+            amrex::Abort(
+                "DragForcing.side_wall_treatment = log_law is not available "
+                "with OceanWaves");
+        }
+        // The wall distance dx_n / 2 is taken on the computational mesh
+        if (sim.has_mesh_mapping()) {
+            amrex::Abort(
+                "DragForcing.side_wall_treatment = log_law is not available "
+                "with mesh mapping");
+        }
+        // The ground wall model is off with is_laminar
+        if (m_is_laminar) {
+            amrex::Abort(
+                "DragForcing.side_wall_treatment = log_law is not available "
+                "with DragForcing.is_laminar");
+        }
     }
 }
 
@@ -450,6 +472,94 @@ void DragForcing::operator()(
 
             if (has_terrain_damping != 0 && n == 2) {
                 src_arrs[nbx](i, j, k, 2) -= damping_arrs[nbx](i, j, k) * uz1;
+            }
+        });
+
+    if (m_side_wall == diffusion::TerrainSideWall::log_law) {
+        side_wall_log_law(lev, fstate, src_term);
+    }
+}
+
+// DragForcing.side_wall_treatment = log_law: the diffusion operator of the
+//  momentum equation closes the x and y faces between fluid and blanked
+//  cells, and the stress of each such wall is given by the neutral log law
+//  at the wall distance d = dx_n / 2 of the fluid cell centre, from the
+//  velocity parallel to the wall U_p (the two other components):
+//      u* = kappa U_p / ln(d / z0),   tau_c = -u*^2 u_c / U_p,
+//  for each component c parallel to the wall, with z0 = terrainz0 floored at
+//  1e-4 m and ln(d / z0) floored at 1. Spread over the cell, tau_c / dx_n,
+//  the walls parallel to c give the rate
+//      R_c = sum_walls kappa^2 U_p / (ln(d / z0)^2 dx_n),
+//  and the decay of u_c is integrated exactly over the step:
+//      S_c = -(1 - exp(-R_c dt)) / dt u_c.
+//  No stability correction: the Monin-Obukhov functions are for a wall normal
+//  to gravity. Faces on a non-periodic domain boundary are not walls.
+void DragForcing::side_wall_log_law(
+    const int lev, const FieldState fstate, amrex::MultiFab& src_term) const
+{
+    const auto& geom = m_mesh.Geom(lev);
+    const auto& blank_arrs =
+        m_sim.repo()
+            .get_int_field(diffusion::terrain_blank_periodic_name)(lev)
+            .const_arrays();
+    const auto& vel_arrs =
+        m_velocity.state(field_impl::dof_state(fstate))(lev).const_arrays();
+    const auto& terrainz0_arrs =
+        m_sim.repo().get_field("terrainz0")(lev).const_arrays();
+    const auto& dx = geom.CellSizeArray();
+    const amrex::Box& domain = geom.Domain();
+    const amrex::GpuArray<int, 2> dlo{domain.smallEnd(0), domain.smallEnd(1)};
+    const amrex::GpuArray<int, 2> dhi{domain.bigEnd(0), domain.bigEnd(1)};
+    const amrex::GpuArray<bool, 2> periodic{
+        geom.isPeriodic(0), geom.isPeriodic(1)};
+    const amrex::Real kappa = m_stability.kappa;
+    const amrex::Real z0_min = 1.0e-4_rt;
+    const amrex::Real dt = m_time.delta_t();
+    auto const& src_arrs = src_term.arrays();
+    amrex::ParallelFor(
+        src_term, [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) noexcept {
+            const auto& blank = blank_arrs[nbx];
+            if (blank(i, j, k) != 0) {
+                return;
+            }
+            const auto& vel = vel_arrs[nbx];
+            const amrex::IntVect iv(i, j, k);
+            const amrex::Real z0 =
+                amrex::max<amrex::Real>(terrainz0_arrs[nbx](i, j, k), z0_min);
+            // Rate of each velocity component
+            amrex::GpuArray<amrex::Real, AMREX_SPACEDIM> rate{
+                0.0_rt, 0.0_rt, 0.0_rt};
+            for (int dir = 0; dir < 2; ++dir) {
+                const amrex::IntVect ed =
+                    amrex::IntVect::TheDimensionVector(dir);
+                // Walls normal to dir: low side and high side, unless on a
+                // non-periodic domain face
+                const int nwall = static_cast<int>(
+                                      (periodic[dir] || (iv[dir] > dlo[dir])) &&
+                                      (blank(iv - ed) == 1)) +
+                                  static_cast<int>(
+                                      (periodic[dir] || (iv[dir] < dhi[dir])) &&
+                                      (blank(iv + ed) == 1));
+                if (nwall == 0) {
+                    continue;
+                }
+                // Velocity parallel to a wall normal to dir
+                const int other = 1 - dir;
+                const amrex::Real up = std::sqrt(
+                    (vel(i, j, k, other) * vel(i, j, k, other)) +
+                    (vel(i, j, k, 2) * vel(i, j, k, 2)));
+                const amrex::Real lnr = amrex::max<amrex::Real>(
+                    std::log(0.5_rt * dx[dir] / z0), 1.0_rt);
+                const amrex::Real r_wall =
+                    nwall * kappa * kappa * up / (lnr * lnr * dx[dir]);
+                rate[other] += r_wall;
+                rate[2] += r_wall;
+            }
+            for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                if (rate[n] > 0.0_rt) {
+                    src_arrs[nbx](i, j, k, n) -=
+                        -std::expm1(-rate[n] * dt) / dt * vel(i, j, k, n);
+                }
             }
         });
 }

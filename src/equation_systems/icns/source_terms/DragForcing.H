@@ -6,6 +6,7 @@
 #include "src/CFDSim.H"
 #include "src/utilities/constants.H"
 #include "src/wind_energy/SurfaceStability.H"
+#include "src/diffusion/diffusion.H"
 #include "AMReX_REAL.H"
 
 using namespace amrex::literals;
@@ -29,6 +30,12 @@ public:
 
     void operator()(
         int lev, FieldState fstate, amrex::MultiFab& src_term) const override;
+
+    /** DragForcing.side_wall_treatment = log_law: neutral log-law stress of
+     *  the vertical walls on the fluid cells next to them, added to src_term
+     */
+    void side_wall_log_law(
+        int lev, FieldState fstate, amrex::MultiFab& src_term) const;
 
 private:
     const SimTime& m_time;
@@ -67,6 +74,8 @@ private:
     surface_stability::StabilityParams m_stability;
     //! Temperature, needed when the stability is solved per cell
     const Field* m_temperature{nullptr};
+    //! DragForcing.side_wall_treatment
+    diffusion::TerrainSideWall m_side_wall{diffusion::TerrainSideWall::open};
 };
 
 } // namespace kynema_sgf::pde::icns
