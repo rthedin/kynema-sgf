@@ -1,7 +1,11 @@
 #include "src/incflo.H"
 #include "src/diffusion/diffusion.H"
 #include "AMReX_REAL.H"
+#include "AMReX_ParmParse.H"
+#include "AMReX_iMultiFab.H"
 #include "src/utilities/math_ops.H"
+
+#include <algorithm>
 
 using namespace amrex::literals;
 
@@ -260,6 +264,96 @@ void viscosity_to_uniform_space(
                 mu_arrs[nbx](i, j, k) =
                     mu_arrs[nbx](i, j, k) * detJ_arrs[nbx](i, j, k) /
                     kynema_sgf::utils::powi(fac_arrs[nbx](i, j, k, 2), 2);
+            });
+    }
+    amrex::Gpu::streamSynchronize();
+}
+
+TerrainSideWall terrain_side_wall_treatment()
+{
+    std::string treatment{"open"};
+    amrex::ParmParse pp("DragTempForcing");
+    pp.query("side_wall_treatment", treatment);
+    if (treatment == "open") {
+        return TerrainSideWall::open;
+    }
+    if (treatment == "adiabatic") {
+        return TerrainSideWall::adiabatic;
+    }
+    if (treatment == "log_law") {
+        return TerrainSideWall::log_law;
+    }
+    amrex::Abort(
+        "DragTempForcing.side_wall_treatment must be open, adiabatic or "
+        "log_law, not " +
+        treatment);
+    return TerrainSideWall::open;
+}
+
+bool close_terrain_side_walls(
+    const kynema_sgf::FieldRepo& repo, const std::string& field_name)
+{
+    if ((field_name != "temperature") ||
+        (terrain_side_wall_treatment() == TerrainSideWall::open)) {
+        return false;
+    }
+    if (!repo.int_field_exists("terrain_blank")) {
+        amrex::Abort(
+            "DragTempForcing.side_wall_treatment other than open needs the "
+            "TerrainDrag physics (terrain_blank)");
+    }
+    amrex::Vector<std::string> sources;
+    {
+        amrex::ParmParse pp("Temperature");
+        pp.queryarr("source_terms", sources);
+    }
+    if (std::find(sources.begin(), sources.end(), "DragTempForcing") ==
+        sources.end()) {
+        amrex::Abort(
+            "DragTempForcing.side_wall_treatment other than open needs "
+            "DragTempForcing in Temperature.source_terms");
+    }
+    return true;
+}
+
+amrex::iMultiFab periodic_terrain_blank(
+    const amrex::iMultiFab& blank, const amrex::Geometry& geom)
+{
+    AMREX_ALWAYS_ASSERT(blank.nGrow() >= 1);
+    amrex::iMultiFab bl(
+        blank.boxArray(), blank.DistributionMap(), 1, amrex::IntVect(1));
+    amrex::iMultiFab::Copy(bl, blank, 0, 0, 1, amrex::IntVect(1));
+    bl.FillBoundary(geom.periodicity());
+    return bl;
+}
+
+// DragTempForcing.side_wall_treatment = adiabatic or log_law: the face of
+//  direction d at index iv lies between the cells iv - e_d and iv.
+void close_terrain_side_faces(
+    amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>& b,
+    const amrex::Geometry& geom,
+    const amrex::iMultiFab& blank)
+{
+    BL_PROFILE("kynema-sgf::diffusion::close_terrain_side_faces");
+    const amrex::iMultiFab bl = periodic_terrain_blank(blank, geom);
+    const auto& bl_arrs = bl.const_arrays();
+    const amrex::Box& domain = geom.Domain();
+    for (int dir = 0; dir < 2; ++dir) {
+        const bool periodic = geom.isPeriodic(dir);
+        const int flo = domain.smallEnd(dir);
+        const int fhi = domain.bigEnd(dir) + 1;
+        const amrex::IntVect ed = amrex::IntVect::TheDimensionVector(dir);
+        const auto& b_arrs = b[dir].arrays();
+        amrex::ParallelFor(
+            b[dir],
+            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) noexcept {
+                const amrex::IntVect iv(i, j, k);
+                if (!periodic && ((iv[dir] == flo) || (iv[dir] == fhi))) {
+                    return;
+                }
+                if (bl_arrs[nbx](iv) != bl_arrs[nbx](iv - ed)) {
+                    b_arrs[nbx](i, j, k) = 0.0_rt;
+                }
             });
     }
     amrex::Gpu::streamSynchronize();

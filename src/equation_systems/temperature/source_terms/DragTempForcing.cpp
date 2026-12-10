@@ -26,6 +26,30 @@ DragTempForcing::DragTempForcing(const CFDSim& sim)
     // own
     m_blank_follow_fluid = terraindrag::improved_wall_treatment();
     pp.query("blank_follow_fluid", m_blank_follow_fluid);
+    m_side_wall = diffusion::terrain_side_wall_treatment();
+    // log_law drives the side walls toward the soil temperature also when
+    // blank_follow_fluid leaves it unused for the blanked cells: no default
+    if ((m_side_wall == diffusion::TerrainSideWall::log_law) &&
+        !pp.contains("soil_temperature")) {
+        amrex::Abort(
+            "DragTempForcing.side_wall_treatment = log_law needs "
+            "DragTempForcing.soil_temperature");
+    }
+    if (m_side_wall != diffusion::TerrainSideWall::open) {
+        // Blanking from ocean waves: the side faces are water surfaces
+        if (sim.physics_manager().contains("OceanWaves")) {
+            amrex::Abort(
+                "DragTempForcing.side_wall_treatment other than open is not "
+                "available with OceanWaves");
+        }
+        // The wall distance dx_n / 2 is taken on the computational mesh
+        if ((m_side_wall == diffusion::TerrainSideWall::log_law) &&
+            sim.has_mesh_mapping()) {
+            amrex::Abort(
+                "DragTempForcing.side_wall_treatment = log_law is not "
+                "available with mesh mapping");
+        }
+    }
     m_stability = surface_stability::parse(
         identifier(), sim.transport_model().reference_temperature());
 }
@@ -144,6 +168,9 @@ void DragTempForcing::operator()(
     if (m_blank_follow_fluid) {
         blank_follow_fluid(lev, fstate, src_term);
     }
+    if (m_side_wall == diffusion::TerrainSideWall::log_law) {
+        side_wall_log_law(lev, fstate, src_term);
+    }
 }
 
 // DragTempForcing.blank_follow_fluid: operator() relaxes the blanked cells
@@ -193,6 +220,86 @@ void DragTempForcing::blank_follow_fluid(
                 (Cd * (theta - T0)) -
                 (C_follow * (theta - temperature(i, j, k + 1)));
         });
+}
+
+// DragTempForcing.side_wall_treatment = log_law: the diffusion operator
+//  closes the x and y faces between fluid and blanked cells, and the heat flux
+//  through each such wall is given by the neutral log law at the wall
+//  distance d = dx_n / 2 of the fluid cell centre, with the velocity parallel
+//  to the wall U_p (the two other components):
+//      u* = kappa U_p / ln(d / z0),   q = kappa u* (T_s - theta) / ln(d / z0),
+//  with z0 = terrainz0 floored at 1e-4 m (also used for heat) and ln(d / z0)
+//  floored at 1. Spread over the cell, q / dx_n, the walls of a cell give the
+//  rate R = sum_walls kappa^2 U_p / (ln(d / z0)^2 dx_n), and the relaxation
+//  toward T_s = soil_temperature is integrated exactly over the step:
+//      S = (1 - exp(-R dt)) / dt (T_s - theta).
+//  No stability correction: the Monin-Obukhov functions are for a wall normal
+//  to gravity. Faces on a non-periodic domain boundary are not walls.
+void DragTempForcing::side_wall_log_law(
+    const int lev, const FieldState fstate, amrex::MultiFab& src_term) const
+{
+    const auto& geom = m_mesh.Geom(lev);
+    const amrex::iMultiFab bl = diffusion::periodic_terrain_blank(
+        m_sim.repo().get_int_field("terrain_blank")(lev), geom);
+    const auto& blank_arrs = bl.const_arrays();
+    const auto& vel_arrs =
+        m_velocity.state(field_impl::dof_state(fstate))(lev).const_arrays();
+    const auto& temperature_arrs =
+        m_temperature.state(field_impl::dof_state(fstate))(lev).const_arrays();
+    const auto& terrainz0_arrs =
+        m_sim.repo().get_field("terrainz0")(lev).const_arrays();
+    const auto& dx = geom.CellSizeArray();
+    const amrex::Box& domain = geom.Domain();
+    const amrex::GpuArray<int, 2> dlo{domain.smallEnd(0), domain.smallEnd(1)};
+    const amrex::GpuArray<int, 2> dhi{domain.bigEnd(0), domain.bigEnd(1)};
+    const amrex::GpuArray<bool, 2> periodic{
+        geom.isPeriodic(0), geom.isPeriodic(1)};
+    const amrex::Real kappa = m_stability.kappa;
+    const amrex::Real z0_min = 1.0e-4_rt;
+    const amrex::Real T0 = m_soil_temperature;
+    const amrex::Real dt = m_time.delta_t();
+    auto const& src_arrs = src_term.arrays();
+    amrex::ParallelFor(
+        src_term, [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) noexcept {
+            const auto& blank = blank_arrs[nbx];
+            if (blank(i, j, k) != 0) {
+                return;
+            }
+            const auto& vel = vel_arrs[nbx];
+            const amrex::IntVect iv(i, j, k);
+            const amrex::Real z0 =
+                amrex::max<amrex::Real>(terrainz0_arrs[nbx](i, j, k), z0_min);
+            amrex::Real rate = 0.0_rt;
+            for (int dir = 0; dir < 2; ++dir) {
+                // Velocity parallel to a wall normal to dir
+                const int other = 1 - dir;
+                const amrex::Real up = std::sqrt(
+                    (vel(i, j, k, other) * vel(i, j, k, other)) +
+                    (vel(i, j, k, 2) * vel(i, j, k, 2)));
+                const amrex::Real lnr = amrex::max<amrex::Real>(
+                    std::log(0.5_rt * dx[dir] / z0), 1.0_rt);
+                const amrex::Real r_wall =
+                    kappa * kappa * up / (lnr * lnr * dx[dir]);
+                const amrex::IntVect ed =
+                    amrex::IntVect::TheDimensionVector(dir);
+                // Low side: wall unless on a non-periodic domain face
+                if ((periodic[dir] || (iv[dir] > dlo[dir])) &&
+                    (blank(iv - ed) == 1)) {
+                    rate += r_wall;
+                }
+                if ((periodic[dir] || (iv[dir] < dhi[dir])) &&
+                    (blank(iv + ed) == 1)) {
+                    rate += r_wall;
+                }
+            }
+            if (rate > 0.0_rt) {
+                const amrex::Real theta = temperature_arrs[nbx](i, j, k);
+                src_arrs[nbx](i, j, k) +=
+                    (1.0_rt - std::exp(-rate * dt)) / dt * (T0 - theta);
+            }
+        });
+    // bl is freed on return
+    amrex::Gpu::streamSynchronize();
 }
 
 } // namespace kynema_sgf::pde::temperature
